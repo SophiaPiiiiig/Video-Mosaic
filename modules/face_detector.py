@@ -9,3 +9,4 @@ class FaceDetector:
 
     def detect_faces(self, frame: np.ndarray) -> list[Box]:
         raise NotImplementedError('B: return all detected face boxes')
+    #text
