@@ -1,0 +1,17 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+.vscode/
+.DS_Store
+videos/*
+output/*
+models/*
+!videos/.gitkeep
+!output/.gitkeep
+!models/.gitkeep
+*.mp4
+*.mov
+*.avi

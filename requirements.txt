@@ -1,0 +1,7 @@
+# Initial candidates; verify compatibility on all five computers and pin versions.
+numpy
+opencv-contrib-python
+mediapipe
+moviepy
+streamlit
+pytest
