@@ -1,40 +1,114 @@
-"""Owner E: pipeline orchestration. Mock demo works without real video/models."""
-import argparse
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Callable
+
 from modules.contracts import Box
 
+from modules.video_io import (
+    get_video_info,
+    read_frames,
+    create_writer,
+    write_frame,
+    close_writer,
+    merge_audio
+)
 
-def process_video(input_path: str, output_path: str, target_box: Box | None = None,
-                  mode: str = 'pixel', strength: int = 60,
-                  progress: Callable[[int, int], None] | None = None) -> str:
-    """TODO E: initialize A/B/C/D, process frames, mux audio, clean up resources.
-    target_box=None means mask every detected face. On lost tracking, mask all
-    detected faces. Never treat a detection miss as verified privacy protection.
-    """
-    raise NotImplementedError('E: integrate modules after implementation')
+from modules.face_detector import FaceDetector
+from modules.target_tracker import TargetTracker
+from modules.mosaic import apply_mosaic
 
 
-def mock_demo(output: str = 'output/mock_demo.ppm') -> str:
-    """Synthetic rectangles only; demonstrates expected output without dependencies."""
-    w, h = 320, 180
-    pixels = bytearray([35, 42, 55] * w * h)
-    for index, (x, y) in enumerate([(35, 80), (135, 35), (235, 80)]):
-        for yy in range(y, y + 55):
-            for xx in range(x, x + 50):
-                color = (215, 170, 140) if index == 1 else ((95, 105, 120) if ((xx-x)//8+(yy-y)//8)%2 else (160, 150, 145))
-                pos = (yy*w+xx)*3
-                pixels[pos:pos+3] = bytes(color)
-    path = Path(output)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(f'P6\n{w} {h}\n255\n'.encode() + pixels)
-    return str(path)
+def process_video(
+    input_path: str,
+    output_path: str,
+    target_box: Box | None = None,
+    mode: str = "pixel",
+    strength: int = 60,
+    progress: Callable[[int, int], None] | None = None
+) -> str:
 
-if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description='Video-Mosaic starter')
-    parser.add_argument('--mock', action='store_true', help='generate synthetic demonstration')
-    args = parser.parse_args()
-    if args.mock:
-        print(mock_demo())
-    else:
-        parser.print_help()
+    if mode not in ("pixel", "blur", "black"):
+        raise ValueError("不支援的遮蔽模式")
+
+    if not 1 <= strength <= 100:
+        raise ValueError("遮蔽強度必須介於 1 到 100")
+
+    if Path(input_path).resolve() == Path(output_path).resolve():
+        raise ValueError("輸入與輸出影片不能是同一檔案")
+
+    info = get_video_info(input_path)
+
+    detector = FaceDetector()
+    tracker = TargetTracker()
+
+    Path(output_path).parent.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    with TemporaryDirectory() as temp_dir:
+
+        silent_video = str(
+            Path(temp_dir) / "silent.mp4"
+        )
+
+        writer = create_writer(silent_video, info)
+
+        frame_count = 0
+
+        try:
+            for index, frame in enumerate(
+                read_frames(input_path)
+            ):
+
+                faces = detector.detect_faces(frame)
+
+                if index == 0 and target_box is not None:
+                    tracker.set_target(frame, target_box)
+
+                result = tracker.track_target(
+                    frame,
+                    faces
+                )
+
+                boxes = list(result["mosaic_boxes"])
+
+                if target_box is None or not result["tracking_ok"]:
+                    boxes = list(dict.fromkeys(boxes + list(faces)))
+
+                processed_frame = apply_mosaic(
+                    frame,
+                    boxes,
+                    mode=mode,
+                    strength=strength
+                )
+
+                write_frame(
+                    writer,
+                    processed_frame
+                )
+
+                frame_count = index + 1
+
+                if progress is not None:
+                    progress(
+                        frame_count,
+                        info["total_frames"]
+                    )
+
+        finally:
+            close_writer(writer)
+
+        if frame_count == 0:
+            raise ValueError("影片沒有可處理的影格")
+
+        merge_audio(
+            input_path,
+            silent_video,
+            output_path
+        )
+
+    if not Path(output_path).is_file():
+        raise RuntimeError("輸出影片建立失敗")
+
+    return output_path
