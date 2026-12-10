@@ -71,10 +71,44 @@ class TargetTracker:
 
         self.tracker = tracker
         self.target_box = box
+        self.target_features = self._extract_features(frame, box)
         self.lost_frames = 0
         self.first_frame = True
 
         self.state = TrackerState.TRACKING
+
+    @staticmethod
+    def _extract_features(
+        frame: np.ndarray,
+        box: Box
+    ) -> np.ndarray | None:
+
+        x, y, w, h = box
+        height, width = frame.shape[:2]
+
+        if w <= 0 or h <= 0:
+            return None
+
+        roi = frame[
+            max(0, y):min(height, y + h),
+            max(0, x):min(width, x + w)
+        ]
+
+        if roi.size == 0:
+            return None
+
+        gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+
+        resized = cv2.resize(gray, (64, 64))
+
+        blocks = resized.reshape(
+            8, 8, 8, 8
+        ).transpose(0, 2, 1, 3)
+
+        means = blocks.mean(axis=(2, 3)) / 255.0
+        stds = blocks.std(axis=(2, 3)) / 127.5
+
+        return np.stack((means, stds), axis=-1)
 
     @staticmethod
     def _iou(a: Box, b: Box) -> float:
@@ -139,30 +173,204 @@ class TargetTracker:
 
         return best
 
+   
+
+    @staticmethod
+    def _appearance_distance(
+        a: np.ndarray,
+        b: np.ndarray
+    ) -> float:
+
+        return float(
+            np.sqrt(np.mean((a - b) ** 2))
+        )
+
+    @staticmethod
+    def _position_distance(a: Box, b: Box) -> float:
+
+        ax, ay, aw, ah = a
+        bx, by, bw, bh = b
+
+        acx = ax + aw / 2
+        acy = ay + ah / 2
+
+        bcx = bx + bw / 2
+        bcy = by + bh / 2
+
+        distance = np.hypot(acx - bcx, acy - bcy)
+
+        scale = (
+            np.hypot(aw, ah) +
+            np.hypot(bw, bh)
+        ) / 2
+
+        if scale <= 0:
+            return 1.0
+
+        return min(1.0, float(distance / scale))
+
     # ==============================
     # 嘗試恢復遺失目標
     # ==============================
+    def _find_recovery_candidate(
+        self,
+        frame: np.ndarray,
+        faces: list[Box]
+    ) -> int | None:
 
+        if self.target_features is None:
+            return None
+
+        if self.target_box is None:
+            return None
+
+        candidates = []
+
+        for i, face in enumerate(faces):
+
+            features = self._extract_features(frame, face)
+
+            if features is None:
+                continue
+
+            appearance = self._appearance_distance(
+                self.target_features,
+                features
+            )
+
+            position = self._position_distance(
+                self.target_box,
+                face
+            )
+
+            cost = 0.8 * appearance + 0.2 * position
+
+            candidates.append((cost, i, appearance, position))
+
+        if not candidates:
+            return None
+
+        candidates.sort()
+
+        cost, index, appearance, position = candidates[0]
+
+        # 拒絕外觀差異過大的候選框
+        if appearance > 0.10:
+            return None
+
+        # 拒絕距離過遠的候選框
+        if position > 0.5:
+            return None
+
+        # 整體成本門檻
+        if cost > 0.15:
+            return None
+
+        # 排除匹配歧義
+        if len(candidates) > 1:
+            if candidates[1][0] - cost < 0.05:
+                return None
+
+        # 暫不啟用自動豁免，待可靠性驗證
+        return index
+
+    def _confirm_recovery(
+        self,
+        frame: np.ndarray,
+        faces: list[Box]
+    ) -> int | None:
+
+        index = self._find_recovery_candidate(
+            frame, faces
+        )
+
+        if index is None:
+            self.recovery_box = None
+            self.recovery_streak = 0
+            return None
+
+        box = faces[index]
+
+        if (
+            self.recovery_box is not None
+            and self._iou(self.recovery_box, box) >= 0.5
+        ):
+            self.recovery_streak += 1
+
+        else:
+            self.recovery_streak = 1
+
+        self.recovery_box = box
+
+        if self.recovery_streak >= 3:
+            return index
+
+        return None
+    
     def _recover_target(
         self,
         frame: np.ndarray,
         faces: list[Box]
     ) -> int | None:
 
-        # TODO：後續實作目標恢復演算法。
-        # 尚未完成前，不允許自動恢復豁免。
+        candidate = self._confirm_recovery(
+            frame, faces
+        )
 
+        # 尚未完成真實影片驗證，
+        # 暫不允許自動恢復豁免。
         return None
 
+
+    def _update_mask_history(
+        self,
+        boxes: list[Box]
+    ) -> list[Box]:
+
+        history = [
+            (box, 0)
+            for box in boxes
+        ]
+
+        for old_box, lost_frames in self.mask_history:
+
+            matched = any(
+                self._iou(old_box, box) >= 0.5
+                for box in boxes
+            )
+
+            if matched:
+                continue
+
+            lost_frames += 1
+
+            if lost_frames <= self.max_mask_lost_frames:
+                history.append((old_box, lost_frames))
+
+        self.mask_history = history
+
+        return [
+            box
+            for box, _ in history
+        ]
+
+    
     # ==============================
     # 產生遮蔽清單
     # ==============================
-
     def _build_result(
         self,
         faces: list[Box],
         exempt_index: int | None = None
     ) -> TrackingResult:
+
+        boxes = [
+            face
+            for i, face in enumerate(faces)
+            if i != exempt_index
+        ]
+
+        mosaic_boxes = self._update_mask_history(boxes)
 
         return {
             "tracking_ok": exempt_index is not None,
@@ -173,17 +381,12 @@ class TargetTracker:
                 else None
             ),
 
-            "mosaic_boxes": [
-                face
-                for i, face in enumerate(faces)
-                if i != exempt_index
-            ]
-        }
+            "mosaic_boxes": mosaic_boxes
+        }    
 
     # ==============================
     # 逐幀追蹤與 FSM 狀態轉換
     # ==============================
-
     def track_target(
         self,
         frame: np.ndarray,
@@ -266,12 +469,18 @@ class TargetTracker:
     # ==============================
     # 重置追蹤器
     # ==============================
-
     def reset_tracker(self) -> None:
 
         self.tracker = None
         self.target_box = None
+        self.target_features = None
         self.lost_frames = 0
         self.first_frame = False
 
         self.state = TrackerState.UNINITIALIZED
+
+        self.recovery_box = None
+        self.recovery_streak = 0
+
+        self.mask_history = []
+        self.max_mask_lost_frames = 5

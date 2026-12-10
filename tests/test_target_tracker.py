@@ -293,3 +293,215 @@ def test_verify_ambiguous_candidates(tracker):
 
 def test_verify_empty_faces(tracker):
     assert tracker._verify_target(TARGET, []) is None
+
+def test_features_shape():
+    features = TargetTracker._extract_features(
+        FRAME, TARGET
+    )
+
+    assert features.shape == (8, 8, 2)
+
+
+def test_appearance_identical():
+    a = np.zeros((8, 8, 2))
+    b = np.zeros((8, 8, 2))
+
+    assert TargetTracker._appearance_distance(a, b) == 0.0
+
+
+def test_appearance_different():
+    a = np.zeros((8, 8, 2))
+    b = np.ones((8, 8, 2))
+
+    assert TargetTracker._appearance_distance(a, b) == 1.0
+
+
+def test_position_identical():
+    assert TargetTracker._position_distance(
+        TARGET, TARGET
+    ) == 0.0
+
+
+def test_position_far():
+    assert TargetTracker._position_distance(
+        TARGET, OTHER
+    ) == 1.0
+
+
+def test_recovery_candidate_valid(tracker):
+    tracker.set_target(FRAME, TARGET)
+
+    moved = (12, 10, 20, 20)
+
+    assert tracker._find_recovery_candidate(
+        FRAME, [moved]
+    ) == 0
+
+
+def test_recovery_candidate_far(tracker):
+    tracker.set_target(FRAME, TARGET)
+
+    assert tracker._find_recovery_candidate(
+        FRAME, [OTHER]
+    ) is None
+
+
+def test_recovery_candidate_appearance_mismatch(tracker):
+    tracker.set_target(FRAME, TARGET)
+
+    changed = FRAME.copy()
+    changed[10:30, 10:30] = 255
+
+    assert tracker._find_recovery_candidate(
+        changed, [TARGET]
+    ) is None
+
+
+def test_recovery_candidate_ambiguous(tracker):
+    tracker.set_target(FRAME, TARGET)
+
+    faces = [
+        (9, 10, 20, 20),
+        (11, 10, 20, 20)
+    ]
+
+    assert tracker._find_recovery_candidate(
+        FRAME, faces
+    ) is None
+
+
+def test_recovery_candidate_empty(tracker):
+    tracker.set_target(FRAME, TARGET)
+
+    assert tracker._find_recovery_candidate(
+        FRAME, []
+    ) is None
+
+
+
+def test_recovery_confirmation(tracker):
+    tracker.set_target(FRAME, TARGET)
+
+    assert tracker._confirm_recovery(
+        FRAME, [TARGET]
+    ) is None
+
+    assert tracker.recovery_streak == 1
+
+    assert tracker._confirm_recovery(
+        FRAME, [TARGET]
+    ) is None
+
+    assert tracker.recovery_streak == 2
+
+    assert tracker._confirm_recovery(
+        FRAME, [TARGET]
+    ) == 0
+
+    assert tracker.recovery_streak == 3
+
+def test_recovery_confirmation_interrupted(tracker):
+    tracker.set_target(FRAME, TARGET)
+
+    tracker._confirm_recovery(FRAME, [TARGET])
+    tracker._confirm_recovery(FRAME, [TARGET])
+
+    assert tracker.recovery_streak == 2
+
+    tracker._confirm_recovery(FRAME, [])
+
+    assert tracker.recovery_streak == 0
+    assert tracker.recovery_box is None
+
+    assert tracker._confirm_recovery(
+        FRAME, [TARGET]
+    ) is None
+
+    assert tracker.recovery_streak == 1
+
+def test_recovery_confirmation_discontinuous(
+    tracker, monkeypatch
+):
+    tracker.set_target(FRAME, TARGET)
+
+    monkeypatch.setattr(
+        tracker,
+        "_find_recovery_candidate",
+        lambda frame, faces: 0
+    )
+
+    tracker._confirm_recovery(FRAME, [TARGET])
+    tracker._confirm_recovery(FRAME, [TARGET])
+
+    assert tracker.recovery_streak == 2
+
+    tracker._confirm_recovery(FRAME, [OTHER])
+
+    assert tracker.recovery_streak == 1
+    assert tracker.recovery_box == OTHER
+
+def test_recovery_confirmation_reset(tracker):
+    tracker.set_target(FRAME, TARGET)
+
+    tracker._confirm_recovery(FRAME, [TARGET])
+
+    tracker.reset_tracker()
+
+    assert tracker.recovery_streak == 0
+    assert tracker.recovery_box is None
+
+
+
+def test_mask_history_missing_face(tracker):
+    tracker.set_target(FRAME, TARGET)
+
+    result = tracker.track_target(FRAME, FACES)
+    assert result["mosaic_boxes"] == [OTHER]
+
+    result = tracker.track_target(FRAME, [TARGET])
+
+    assert result["tracking_ok"]
+    assert result["mosaic_boxes"] == [OTHER]
+
+
+def test_mask_history_timeout(tracker):
+    tracker._update_mask_history([OTHER])
+
+    for _ in range(5):
+        assert tracker._update_mask_history([]) == [OTHER]
+
+    assert tracker._update_mask_history([]) == []
+
+
+def test_mask_history_redetection(tracker):
+    tracker._update_mask_history([OTHER])
+    tracker._update_mask_history([])
+
+    moved = (62, 60, 20, 20)
+
+    result = tracker._update_mask_history([moved])
+
+    assert result == [moved]
+    assert tracker.mask_history == [(moved, 0)]
+
+
+def test_mask_history_reset(tracker):
+    tracker._update_mask_history([OTHER])
+
+    tracker.reset_tracker()
+
+    assert tracker.mask_history == []
+    assert tracker._update_mask_history([]) == []
+
+
+def test_mask_history_overlap(tracker):
+    tracker._update_mask_history([OTHER])
+
+    overlapping = (65, 60, 20, 20)
+
+    result = tracker._build_result(
+        [overlapping],
+        exempt_index=0
+    )
+
+    assert result["mosaic_boxes"] == [OTHER]
