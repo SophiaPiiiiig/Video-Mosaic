@@ -238,3 +238,58 @@ def test_reset_tracker(tracker):
     assert tracker.lost_frames == 0
     assert not result["tracking_ok"]
     assert result["mosaic_boxes"] == FACES
+
+def test_iou_identical():
+    a = (10, 10, 20, 20)
+    assert TargetTracker._iou(a, a) == 1.0
+
+
+def test_iou_disjoint():
+    a = (10, 10, 20, 20)
+    b = (60, 60, 20, 20)
+    assert TargetTracker._iou(a, b) == 0.0
+
+
+def test_iou_partial_overlap():
+    a = (10, 10, 20, 20)
+    b = (20, 10, 20, 20)
+    assert TargetTracker._iou(a, b) == pytest.approx(1 / 3)
+
+
+def test_verify_shifted_target(tracker):
+    predicted = (10, 10, 20, 20)
+    faces = [(12, 10, 20, 20)]
+
+    assert tracker._verify_target(predicted, faces) == 0
+
+
+def test_verify_best_candidate(tracker):
+    predicted = (10, 10, 20, 20)
+    faces = [
+        (60, 60, 20, 20),
+        (12, 10, 20, 20),
+        (18, 10, 20, 20)
+    ]
+
+    assert tracker._verify_target(predicted, faces) == 1
+
+
+def test_verify_low_overlap(tracker):
+    predicted = (10, 10, 20, 20)
+    faces = [(25, 10, 20, 20)]
+
+    assert tracker._verify_target(predicted, faces) is None
+
+
+def test_verify_ambiguous_candidates(tracker):
+    predicted = (10, 10, 20, 20)
+    faces = [
+        (9, 10, 20, 20),
+        (11, 10, 20, 20)
+    ]
+
+    assert tracker._verify_target(predicted, faces) is None
+
+
+def test_verify_empty_faces(tracker):
+    assert tracker._verify_target(TARGET, []) is None

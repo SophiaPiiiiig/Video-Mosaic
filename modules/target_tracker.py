@@ -76,6 +76,29 @@ class TargetTracker:
 
         self.state = TrackerState.TRACKING
 
+    @staticmethod
+    def _iou(a: Box, b: Box) -> float:
+
+        ax, ay, aw, ah = a
+        bx, by, bw, bh = b
+
+        # 交集邊界
+        left = max(ax, bx)
+        top = max(ay, by)
+        right = min(ax + aw, bx + bw)
+        bottom = min(ay + ah, by + bh)
+
+        # 交集面積
+        intersection = (
+            max(0, right - left)
+            * max(0, bottom - top)
+        )
+
+        # 聯集面積
+        union = aw * ah + bw * bh - intersection
+
+        return intersection / union if union > 0 else 0.0
+
     # ==============================
     # 驗證追蹤結果
     # ==============================
@@ -86,18 +109,35 @@ class TargetTracker:
         faces: list[Box]
     ) -> int | None:
 
-        # 暫定：只有唯一且完全一致的 Box 才通過。
-        # 後續改為更完整的匹配演算法。
+        if not faces:
+            return None
 
-        candidates = [
-            i for i, face in enumerate(faces)
-            if face == predicted
+        scores = [
+            self._iou(predicted, face)
+            for face in faces
         ]
 
-        if len(candidates) == 1:
-            return candidates[0]
+        ranked = sorted(
+            range(len(faces)),
+            key=lambda i: scores[i],
+            reverse=True
+        )
 
-        return None
+        best = ranked[0]
+
+        # 最低匹配門檻
+        if scores[best] < 0.5:
+            return None
+
+        # 避免多人交錯時錯誤豁免
+        if len(ranked) > 1:
+
+            second = ranked[1]
+
+            if scores[best] - scores[second] < 0.15:
+                return None
+
+        return best
 
     # ==============================
     # 嘗試恢復遺失目標
