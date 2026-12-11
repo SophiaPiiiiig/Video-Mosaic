@@ -82,3 +82,166 @@ git merge main
 ## 限制
 
 先支援 15–60 秒、720p、單一連續鏡頭、單一指定人物、離線處理。追蹤不是身分辨識，鏡頭切換、遮擋或偵測遺漏可能造成錯誤；輸出須人工確認，不能保證匿名化。測試素材需有授權。
+
+# Video-Mosaic
+
+基於 Python、OpenCV、MediaPipe 與 Streamlit 的影片人臉追蹤及馬賽克處理系統。
+
+使用者可以上傳影片，指定欲保留的人臉，系統會嘗試持續追蹤指定人物，並對其他偵測到的人臉進行遮蔽。
+
+## Features 功能介紹
+
+- 影片上傳及預覽
+- 自動人臉偵測
+- 指定目標人臉
+- CSRT 目標追蹤
+- 影片起始影格選擇
+- 像素馬賽克、高斯模糊及黑色遮蔽
+- 人臉偵測門檻與遮蔽強度設定
+- 影片處理進度顯示
+- 原始音訊合併
+- 處理結果預覽及下載
+
+## Project Structure 專案架構
+
+| 檔案 | 負責功能 |
+|---|---|
+| modules/video_io.py | 影片讀取、寫入及音訊合併 |
+| modules/face_detector.py | 人臉偵測 |
+| modules/target_tracker.py | 目標追蹤與遮蔽判斷 |
+| modules/mosaic.py | 馬賽克處理 |
+| modules/contracts.py | 共用資料結構與介面 |
+| main.py | 後端功能整合 |
+| app.py | Streamlit 網頁介面 |
+| tests/ | 自動化測試 |
+| requirements.txt | Python 套件依賴 |
+
+## Installation 安裝方式
+
+### 1. 環境需求
+
+- Python 3.11.9（64-bit）
+- Git
+- VS Code（建議）
+
+### 2. 下載專案
+
+第一次下載：
+
+```
+git clone https://github.com/SophiaPiiiiig/Video-Mosaic.git
+cd Video-Mosaic
+```
+
+如果已經下載過專案，請先保存個人修改，再更新 main：
+
+```
+git fetch origin
+git switch main
+git merge --ff-only origin/main
+```
+
+### 3. 建立虛擬環境
+
+以下指令適用於 Windows PowerShell：
+
+```
+py -3.11 -m venv .venv
+```
+
+啟動虛擬環境：
+
+```
+.\.venv\Scripts\Activate.ps1
+```
+
+如果 PowerShell 限制腳本執行，可在目前終端機執行：
+
+```
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+```
+
+再重新啟動虛擬環境。
+
+### 4. 安裝套件
+
+```
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
+
+檢查套件相容性：
+
+```
+python -m pip check
+```
+
+請勿自行升級 MediaPipe、NumPy 或 OpenCV，以免發生相容性問題。
+
+## Usage 使用方式
+
+### 啟動網頁
+
+```
+python -m streamlit run app.py
+```
+
+瀏覽器網址：
+
+http://localhost:8501
+
+本專案於本地端執行，不需要 Streamlit 帳號或雲端服務。
+
+### 操作流程
+
+1. 上傳影片。
+2. 選擇欲開始追蹤的影格。
+3. 選擇欲保留的人臉。
+4. 設定人臉偵測門檻。
+5. 選擇馬賽克模式與強度。
+6. 開始影片處理。
+7. 預覽及下載處理完成的影片。
+
+若欲停止網頁服務，請在終端機按下 Ctrl + C。
+
+## Testing 自動化測試
+
+```
+python -m pytest -v
+```
+
+## Team Responsibilities 組員分工
+
+| 成員 | 負責功能 |
+|---|---|
+| A | 影片讀寫及音訊合併 |
+| B | 人臉偵測 |
+| C | 指定目標追蹤 |
+| D | 馬賽克影像處理 |
+| E | 系統整合及 Streamlit 網頁介面 |
+
+## Development Workflow 開發流程
+
+main 分支保留目前整合完成的穩定版本。
+
+新增功能或修正錯誤時，請先更新 main，再建立新的功能分支。
+
+```
+git fetch origin
+git switch main
+git merge --ff-only origin/main
+git switch -c feature/new-feature
+```
+
+完成修改及測試後，提交程式碼並建立 Pull Request，經過確認後合併至 main。
+
+請勿將虛擬環境、測試影片及輸出影片等不必要的檔案提交至 Repository。
+
+## Known Limitations 已知限制
+
+- 遠距離、模糊、側臉及快速移動的人臉可能無法穩定偵測。
+- 目標追蹤依賴人臉偵測結果。
+- 目標遺失後暫不支援自動恢復追蹤。
+- 高解析度或長時間影片可能需要較長的處理時間。
+- 本系統為課程專案原型，無法保證所有人臉均被完整遮蔽。
+- 目前採用本地端執行方式，尚未進行雲端部署。
