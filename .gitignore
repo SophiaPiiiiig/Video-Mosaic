@@ -1,8 +1,15 @@
+# Virtual environments
 .venv/
+.venv_3.15/
+.venv_verify/
 venv/
+
+# Python cache
 __pycache__/
 *.py[cod]
 .pytest_cache/
+
+# Environment variables
 .env
 .vscode/
 .DS_Store
