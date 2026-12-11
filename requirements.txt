@@ -1,7 +1,26 @@
-# Initial candidates; verify compatibility on all five computers and pin versions.
-numpy
-opencv-contrib-python
-mediapipe
-moviepy
-streamlit
-pytest
+
+# Recommended Python version: 3.11.9 (64-bit)
+
+# Core numerical computing
+numpy==1.26.4
+
+# OpenCV image processing and CSRT tracker
+opencv-contrib-python==4.11.0.86
+
+# MediaPipe face detection (legacy Solutions API)
+mediapipe==0.10.21
+protobuf>=4.25.3,<5
+
+# MediaPipe dependencies
+jax==0.4.35
+jaxlib==0.4.35
+
+# Video and audio processing
+moviepy==2.2.1
+pillow==11.3.0
+
+# Web interface
+streamlit==1.41.1
+
+# Unit testing
+pytest==8.3.5
