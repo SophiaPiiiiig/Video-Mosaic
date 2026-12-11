@@ -1,365 +1,178 @@
+"""Owner E: Streamlit 網頁介面。實際影片處理由 main.py 負責。"""
 import hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from itertools import islice
 
 import cv2
 import streamlit as st
-
 from main import process_video
-
-from modules.video_io import (
-    get_video_info,
-    read_frames
-)
-
+from modules.video_io import get_video_info, read_frames
 from modules.face_detector import FaceDetector
 
 
-st.set_page_config(
-    page_title="Video-Mosaic",
-    page_icon="🎬",
-    layout="wide"
-)
-
-st.title("Video-Mosaic")
-st.caption("影片人物隱私保護系統")
+# Streamlit 每次操作元件都可能從頭執行 app.py。
+# 使用 session_state 保存預覽與結果，避免按下載後結果消失。
+st.set_page_config(page_title='Video-Mosaic', layout='wide')
+st.title('Video-Mosaic')
+st.caption('選擇保留的人臉，遮蔽影片中其他已偵測到的人臉。')
+st.warning('人臉漏偵測或追蹤錯誤可能造成遮蔽失敗，輸出影片須人工檢查，不保證匿名化。')
 
 
-# ==============================
-# 1. 影片上傳
-# ==============================
+def get_preview(path, index, confidence):
+    """讀取指定影格並偵測人臉，使用原始尺寸座標。"""
+    frames = read_frames(path)
+    try:
+        frame = next(islice(frames, index, None), None)
+        if frame is None:
+            raise ValueError('無法讀取指定影格。')
+    finally:
+        frames.close()
+    detector = FaceDetector(confidence=confidence)
+    try:
+        faces = detector.detect_faces(frame)
+    finally:
+        detector.detector.close()
+    return frame, faces
 
-st.subheader("1. 上傳影片")
 
-video = st.file_uploader(
-    "請選擇影片",
-    type=["mp4", "mov", "avi"]
-)
+def draw_preview(frame, faces, selected):
+    """只在副本畫框，原始影格不受影響。"""
+    preview = frame.copy()
+    for i, (x, y, w, h) in enumerate(faces):
+        color = (0, 200, 0) if i == selected else (0, 0, 255)
+        cv2.rectangle(preview, (x, y), (x+w-1, y+h-1), color, 2)
+        cv2.putText(preview, str(i+1), (x, max(20, y-8)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
+    return cv2.cvtColor(preview, cv2.COLOR_BGR2RGB)
 
-if video is None:
-    st.info("請先上傳影片")
+
+# 1. 上傳：UploadedFile 是記憶體中的檔案物件，不是電腦路徑。
+uploaded = st.file_uploader('1. 上傳影片', type=['mp4', 'mov', 'avi'])
+if uploaded is None:
+    for key in ('video_id', 'video_info', 'preview_data', 'result_data'):
+        st.session_state.pop(key, None)
+    st.info('請先上傳影片，建議使用 15～60 秒的 MP4。')
     st.stop()
 
-video_data = video.getvalue()
-suffix = Path(video.name).suffix.lower()
+video_bytes = uploaded.getvalue()
+video_id = hashlib.sha256(video_bytes).hexdigest()
+suffix = Path(uploaded.name).suffix.lower()
+if st.session_state.get('video_id') != (video_id, suffix):
+    # 換影片時，舊座標和舊成品不能沿用。
+    for key in ('video_info', 'preview_data', 'result_data', 'frame_index', 'target_choice', 'choice_context'):
+        st.session_state.pop(key, None)
+    st.session_state['video_id'] = (video_id, suffix)
 
-video_id = hashlib.sha256(
-    video_data
-).hexdigest()
-
-if st.session_state.get("video_id") != video_id:
-
-    st.session_state["video_id"] = video_id
-    st.session_state.pop("preview_data", None)
-    st.session_state.pop("result_video", None)
-    st.session_state.pop("result_settings", None)
-
-with st.expander("原始影片預覽"):
-    st.video(video_data)
-
-
-# ==============================
-# 2. 取得第一幀及影片資訊
-# ==============================
-
-if "preview_data" not in st.session_state:
-
+# 每次執行建立獨立暫存資料夾，不把影片寫進 Git 專案。
+# with 結束後，暫存原片及輸出檔案都會清理。
+with TemporaryDirectory(prefix='video_mosaic_ui_') as temp:
+    source = str(Path(temp) / ('source' + suffix))
+    output = str(Path(temp) / 'result.mp4')
+    Path(source).write_bytes(video_bytes)
     try:
-        with st.spinner("正在分析影片..."):
-
-            with TemporaryDirectory() as temp_dir:
-
-                input_path = Path(temp_dir) / (
-                    "input" + suffix
-                )
-
-                input_path.write_bytes(video_data)
-
-                info = get_video_info(
-                    str(input_path)
-                )
-
-                frames = read_frames(
-                    str(input_path)
-                )
-
-                try:
-                    first_frame = next(frames, None)
-
-                finally:
-                    close = getattr(frames, "close", None)
-
-                    if callable(close):
-                        close()
-
-                if first_frame is None:
-                    raise ValueError(
-                        "無法讀取影片第一幀"
-                    )
-
-                detector = FaceDetector()
-
-                faces = detector.detect_faces(
-                    first_frame
-                )
-
-                st.session_state["preview_data"] = (
-                    info,
-                    first_frame,
-                    faces
-                )
-
-    except Exception as error:
-        st.error(f"影片分析失敗：{error}")
+        if 'video_info' not in st.session_state:
+            st.session_state['video_info'] = get_video_info(source)
+        info = st.session_state['video_info']
+    except Exception as exc:
+        st.error(f'無法讀取影片：{exc}')
         st.stop()
 
+    total = info['total_frames']
+    fps = info['fps']
+    left, right = st.columns(2)
+    with left:
+        st.subheader('原始影片')
+        st.video(video_bytes, format={'mp4': 'video/mp4', 'mov': 'video/quicktime', 'avi': 'video/x-msvideo'}[suffix.lstrip('.')])
+        st.caption('若瀏覽器無法播放 MOV / AVI，仍可嘗試下方影格預覽，或先轉成 MP4。')
+        st.write(f"{info['width']} × {info['height']}｜{fps:.2f} FPS｜{total or '未知'} 幀")
 
-info, first_frame, faces = (
-    st.session_state["preview_data"]
-)
+    # 2. 設定 B、D；改變參數會重新執行本頁，但不會自動處理影片。
+    with st.sidebar:
+        st.header('處理設定')
+        confidence = st.slider('人臉偵測信心門檻', 0.1, 0.9, 0.5, 0.05)
+        mode = st.selectbox('遮蔽方式', ['pixel', 'blur', 'black'],
+                            format_func=lambda m: {'pixel':'像素馬賽克', 'blur':'高斯模糊', 'black':'黑色遮蔽'}[m])
+        strength = st.slider('遮蔽強度', 1, 100, 60)
+        if mode == 'black':
+            st.caption('黑色遮蔽不受強度影響。')
 
-
-col1, col2, col3 = st.columns(3)
-
-with col1:
-    st.metric(
-        "解析度",
-        f'{info["width"]} × {info["height"]}'
-    )
-
-with col2:
-    st.metric("FPS", info["fps"])
-
-with col3:
-    st.metric(
-        "總影格數",
-        info["total_frames"]
-    )
-
-
-# ==============================
-# 3. 人臉選取
-# ==============================
-
-st.divider()
-st.subheader("2. 選擇需要保留的人物")
-
-options = list(range(len(faces) + 1))
-
-selected_index = st.selectbox(
-    "請選擇人物編號",
-    options,
-    format_func=lambda index: (
-        "全部遮蔽"
-        if index == 0
-        else f"人臉 {index}"
-    ),
-    key=f"target_{video_id}"
-)
-
-if selected_index == 0:
-    target_box = None
-else:
-    target_box = faces[selected_index - 1]
-
-preview = first_frame.copy()
-
-for index, (x, y, w, h) in enumerate(faces):
-
-    if index + 1 == selected_index:
-        color = (0, 255, 0)
-    else:
-        color = (0, 0, 255)
-
-    cv2.rectangle(
-        preview,
-        (x, y),
-        (x + w, y + h),
-        color,
-        2
-    )
-
-    cv2.putText(
-        preview,
-        str(index + 1),
-        (x, max(20, y - 10)),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.8,
-        color,
-        2
-    )
-
-st.image(
-    preview,
-    channels="BGR",
-    caption="綠框：指定目標；紅框：其他人臉"
-)
-
-if not faces:
-    st.warning(
-        "第一幀沒有偵測到人臉，"
-        "目前只能選擇全部遮蔽。"
-    )
-
-if target_box is None:
-    st.info("目前設定：遮蔽所有可偵測及追蹤的人臉")
-else:
-    st.success(
-        f"已選擇人臉 {selected_index}"
-    )
-
-
-# ==============================
-# 4. 遮蔽參數
-# ==============================
-
-st.divider()
-st.subheader("3. 遮蔽設定")
-
-mode_options = {
-    "像素化馬賽克": "pixel",
-    "高斯模糊": "blur",
-    "黑色遮蔽": "black"
-}
-
-selected_mode = st.selectbox(
-    "遮蔽方式",
-    list(mode_options.keys())
-)
-
-mode = mode_options[selected_mode]
-
-strength = st.slider(
-    "遮蔽強度",
-    min_value=1,
-    max_value=100,
-    value=60,
-    disabled=(mode == "black")
-)
-
-current_settings = (
-    video_id,
-    target_box,
-    mode,
-    strength
-)
-
-
-# ==============================
-# 5. 影片處理
-# ==============================
-
-st.divider()
-st.subheader("4. 開始處理影片")
-
-if st.button(
-    "開始處理影片",
-    type="primary"
-):
-
-    st.session_state.pop("result_video", None)
-    st.session_state.pop("result_settings", None)
-
-    progress_bar = st.progress(0.0)
-    status = st.empty()
-
-    def update_progress(current, total):
-
+    with right:
+        st.subheader('2. 選擇起始影格與目標')
         if total > 0:
-            percent = min(current / total, 1.0)
-
-            progress_bar.progress(percent)
-
-            status.text(
-                f"已處理 {current} / {total} 幀"
-            )
-
+            index = int(st.number_input('影格編號（從 0 開始）', min_value=0,
+                                        max_value=int(total)-1, value=0, step=1, key='frame_index'))
         else:
-            status.text(
-                f"已處理 {current} 幀"
-            )
+            index = int(st.number_input('影格編號（從 0 開始）', min_value=0,
+                                        value=0, step=1, key='frame_index'))
+        if fps > 0:
+            st.caption(f'約位於影片 {index / fps:.2f} 秒')
+        preview_key = (video_id, suffix, index, confidence)
+        cached = st.session_state.get('preview_data')
+        # 只在影格或信心門檻改變時重新偵測，而非每次點按按鈕都偵測。
+        if cached is None or cached[0] != preview_key:
+            try:
+                with st.spinner('讀取影格與偵測人臉中…'):
+                    frame, faces = get_preview(source, index, confidence)
+                st.session_state['preview_data'] = (preview_key, frame, faces)
+            except Exception as exc:
+                st.error(f'影格預覽失敗：{exc}')
+                st.stop()
+        _, frame, faces = st.session_state['preview_data']
 
-    try:
-        with TemporaryDirectory() as temp_dir:
+        # 換影格時清除舊的人臉選擇，避免編號對到其他人。
+        if st.session_state.get('choice_context') != preview_key:
+            st.session_state.pop('target_choice', None)
+            st.session_state['choice_context'] = preview_key
+        choice = st.selectbox('要保留的人臉', [-1] + list(range(len(faces))),
+                              format_func=lambda i: '不保留任何人（全部偵測人臉遮蔽）' if i == -1 else f'人臉 {i+1}',
+                              key='target_choice')
+        target_box = None if choice == -1 else faces[choice]
+        st.image(draw_preview(frame, faces, choice), caption='綠框：指定保留；紅框：需要遮蔽（預覽示意）')
+        st.write(f'偵測到 {len(faces)} 張人臉')
+        if not faces:
+            st.info('這張影格沒有偵測到人臉，可改選其他影格或調低信心門檻。')
+        if target_box is not None and index > 0:
+            st.caption('指定影格之前不保留任何人，影片開頭不會被裁掉。')
 
-            input_path = Path(temp_dir) / (
-                "input" + suffix
-            )
+    # 3. 按下按鈕才呼叫 main.py 的 process_video()。
+    st.subheader('3. 處理影片')
+    settings = (preview_key, target_box, mode, strength)
+    if st.button('開始處理', type='primary'):
+        st.session_state.pop('result_data', None)
+        bar = st.progress(0)
+        status = st.empty()
 
-            output_path = (
-                Path(temp_dir) / "result.mp4"
-            )
+        def update_progress(done, total_frames):
+            # 影格處理最多顯示 95%；最後還需要合併音訊。
+            if total_frames > 0:
+                bar.progress(min(95, int(done / total_frames * 95)))
+                if done >= total_frames:
+                    status.info('影格處理完畢，正在合併音訊…')
+                else:
+                    status.info(f'已處理 {done} / {total_frames} 幀')
+            else:
+                status.info(f'已處理 {done} 幀，總影格數未知…')
 
-            input_path.write_bytes(video_data)
+        try:
+            process_video(source, output, target_box=target_box,
+                          mode=mode, strength=strength, progress=update_progress,
+                          start_frame=index, confidence=confidence)
+            # 暫存資料夾會被刪除，因此先讀取成 bytes 並保存在 session_state。
+            st.session_state['result_data'] = (settings, Path(output).read_bytes())
+            bar.progress(100)
+            status.success('影片處理完成，請先檢查遮蔽效果。')
+        except Exception as exc:
+            status.error(f'影片處理失敗：{exc}')
 
-            result_path = process_video(
-                input_path=str(input_path),
-                output_path=str(output_path),
-                target_box=target_box,
-                mode=mode,
-                strength=strength,
-                progress=update_progress
-            )
-
-            result_data = Path(
-                result_path
-            ).read_bytes()
-
-            st.session_state["result_video"] = (
-                result_data
-            )
-
-            st.session_state["result_settings"] = (
-                current_settings
-            )
-
-        progress_bar.progress(1.0)
-        status.success("影片處理完成")
-
-    except NotImplementedError as error:
-        st.error(
-            f"部分組員的模組尚未完成：{error}"
-        )
-
-    except Exception as error:
-        st.error(f"影片處理失敗：{error}")
-
-
-# ==============================
-# 6. 結果預覽與下載
-# ==============================
-
-if "result_video" in st.session_state:
-
-    st.divider()
-    st.subheader("5. 處理結果")
-
-    if (
-        st.session_state.get("result_settings")
-        != current_settings
-    ):
-        st.warning(
-            "目前設定已變更，"
-            "下方是上一次的處理結果。"
-        )
-
-    result_video = (
-        st.session_state["result_video"]
-    )
-
-    st.video(
-        result_video,
-        format="video/mp4"
-    )
-
-    st.download_button(
-        label="下載處理後的影片",
-        data=result_video,
-        file_name="Video-Mosaic-result.mp4",
-        mime="video/mp4"
-    )
-
-    st.warning(
-        "請人工確認影片是否仍有未遮蔽的人臉。"
-        "自動偵測無法保證完全避免漏判。"
-    )
+    # 4. 結果保存在記憶體，下載引起重新執行也不會重做影片。
+    result = st.session_state.get('result_data')
+    if result is not None:
+        if result[0] != settings:
+            st.warning('設定已改變，請重新處理影片以產生新結果。')
+        else:
+            st.subheader('4. 處理結果')
+            st.video(result[1], format='video/mp4')
+            st.download_button('下載處理後影片', data=result[1],
+                               file_name=f'{Path(uploaded.name).stem}_mosaic.mp4',
+                               mime='video/mp4')
