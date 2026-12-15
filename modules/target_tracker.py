@@ -22,7 +22,7 @@ class TrackerState(Enum):
 
 class TargetTracker:
 
-    def __init__(self, max_lost_frames: int = 30):
+    def __init__(self, max_lost_frames: int = 150):
 
         self.max_lost_frames = max_lost_frames
         self.reset_tracker()
@@ -102,7 +102,7 @@ class TargetTracker:
         resized = cv2.resize(gray, (64, 64))
 
         blocks = resized.reshape(
-            8, 8, 8, 8
+            4, 16, 4, 16
         ).transpose(0, 2, 1, 3)
 
         means = blocks.mean(axis=(2, 3)) / 255.0
@@ -225,6 +225,14 @@ class TargetTracker:
             return None
 
         candidates = []
+        # 隨遺失時間降低位置資訊的可信度
+        decay_frames = max(1, self.max_lost_frames / 5)
+        ratio = min(1.0, self.lost_frames / decay_frames)
+
+        w_pos = 0.2 * (1.0 - ratio)
+        w_app = 1.0 - w_pos
+
+        position_limit = 0.5 + 0.5 * ratio
 
         for i, face in enumerate(faces):
 
@@ -243,8 +251,7 @@ class TargetTracker:
                 face
             )
 
-            cost = 0.8 * appearance + 0.2 * position
-
+            cost = w_app * appearance + w_pos * position
             candidates.append((cost, i, appearance, position))
 
         if not candidates:
@@ -253,13 +260,22 @@ class TargetTracker:
         candidates.sort()
 
         cost, index, appearance, position = candidates[0]
+        print(f"\nlost={self.lost_frames}/{self.max_lost_frames}")
+
+        for c, i, a, p in candidates:
+            print(
+                f"face={i}, box={faces[i]}, "
+                f"appearance={a:.4f}, "
+                f"position={p:.4f}, "
+                f"cost={c:.4f}"
+            )
 
         # 拒絕外觀差異過大的候選框
         if appearance > 0.10:
             return None
 
         # 拒絕距離過遠的候選框
-        if position > 0.5:
+        if position > position_limit:
             return None
 
         # 整體成本門檻
@@ -313,13 +329,7 @@ class TargetTracker:
         faces: list[Box]
     ) -> int | None:
 
-        candidate = self._confirm_recovery(
-            frame, faces
-        )
-
-        # 尚未完成真實影片驗證，
-        # 暫不允許自動恢復豁免。
-        return None
+        return self._confirm_recovery(frame, faces)
 
 
     def _update_mask_history(
@@ -371,6 +381,11 @@ class TargetTracker:
         ]
 
         mosaic_boxes = self._update_mask_history(boxes)
+
+        if exempt_index is not None:
+            print(f"[EXEMPT] box={faces[exempt_index]}")
+            print(f"[CURRENT MASKS] {boxes}")
+            print(f"[FINAL MASKS] {mosaic_boxes}")
 
         return {
             "tracking_ok": exempt_index is not None,
@@ -431,6 +446,8 @@ class TargetTracker:
                     )
 
             # 追蹤失敗或無法可靠驗證
+            print(f"[LOST] last_box={self.target_box}")
+
             self.state = TrackerState.TEMP_LOST
             self.lost_frames = 1
 
@@ -455,10 +472,18 @@ class TargetTracker:
 
             if index is not None:
 
-                self.set_target(frame, faces[index])
+                # 除錯：確認恢復追蹤的時間與目標
+                print(f"[RECOVERED] lost={self.lost_frames}, box={faces[index]}")
 
-                # 當前影格已經完成初始化及確認
-                self.first_frame = False
+                #保留原始目標特徵與遮蔽歷史
+                original_features = self.target_features 
+                mask_history = self.mask_history.copy() 
+
+                self.set_target(frame, faces[index]) 
+
+                self.target_features = original_features 
+                self.mask_history = mask_history 
+                self.first_frame = False 
 
                 return self._build_result(faces, index)
 

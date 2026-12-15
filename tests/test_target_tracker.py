@@ -192,8 +192,20 @@ def test_tracking_recovery(tracker, monkeypatch):
     assert tracker.lost_frames == 0
     assert result["tracking_ok"]
     assert result["target_box"] == TARGET
-    assert result["mosaic_boxes"] == [OTHER]
 
+    #恢復追蹤成功，但仍保留歷史遮蔽
+    assert OTHER in result["mosaic_boxes"]
+    assert TARGET in result["mosaic_boxes"]
+
+    #等待歷史遮蔽自然過期
+    for _ in range(tracker.max_mask_lost_frames):
+        result = tracker.track_target(FRAME, FACES)
+
+        assert result["tracking_ok"]
+        assert OTHER in result["mosaic_boxes"] 
+
+    #歷史遮蔽過期後，目標正式解除遮蔽
+    assert result["mosaic_boxes"] == [OTHER]
 
 # ==============================
 # Test 7：失效後重新指定
@@ -299,19 +311,19 @@ def test_features_shape():
         FRAME, TARGET
     )
 
-    assert features.shape == (8, 8, 2)
+    assert features.shape == (4, 4, 2)
 
 
 def test_appearance_identical():
-    a = np.zeros((8, 8, 2))
-    b = np.zeros((8, 8, 2))
+    a = np.zeros((4, 4, 2))
+    b = np.zeros((4, 4, 2))
 
     assert TargetTracker._appearance_distance(a, b) == 0.0
 
 
 def test_appearance_different():
-    a = np.zeros((8, 8, 2))
-    b = np.ones((8, 8, 2))
+    a = np.zeros((4, 4, 2))
+    b = np.ones((4, 4, 2))
 
     assert TargetTracker._appearance_distance(a, b) == 1.0
 
@@ -504,4 +516,56 @@ def test_mask_history_overlap(tracker):
         exempt_index=0
     )
 
+    assert result["mosaic_boxes"] == [OTHER]
+
+def test_actual_tracking_recovery(tracker):
+    frame = FRAME.copy()
+    
+    # 讓目標與非目標具有不同的外觀特徵
+    frame[10:30, 10:30] = 200
+    frame[60:80, 60:80] = 50
+
+    # 確認修改結果
+    print("TARGET mean:", frame[10:30, 10:30].mean())
+    print("OTHER mean:", frame[60:80, 60:80].mean())
+
+    #允許足夠的恢復時間
+    tracker.max_lost_frames = 150
+
+    tracker.set_target(frame, TARGET)
+    tracker.track_target(frame, FACES)
+
+    #模擬追蹤失敗，目標消失
+    tracker.tracker.ok = False 
+
+    for _ in range(90): 
+        result = tracker.track_target(frame, [OTHER])
+
+        assert tracker.state == TrackerState.TEMP_LOST 
+        assert not result["tracking_ok"]
+        assert OTHER in result["mosaic_boxes"]
+
+    #目標重新出現，連續兩幀尚未確認
+    for _ in range(2):
+        result = tracker.track_target(frame, FACES) 
+
+        assert tracker.state == TrackerState.TEMP_LOST 
+        assert not result ["tracking_ok"]
+        assert TARGET in result["mosaic_boxes"]
+        assert OTHER in result["mosaic_boxes"]
+
+    #第三幀完成恢復確認
+    result = tracker.track_target(frame, FACES)
+
+    assert tracker.state == TrackerState.TRACKING 
+    assert tracker.lost_frames == 0 
+    assert result["tracking_ok"]
+    assert result["target_box"] == TARGET 
+    assert OTHER in result["mosaic_boxes"]
+
+    # 等待歷史遮蔽過期
+    for i in range(tracker.max_mask_lost_frames):
+        result = tracker.track_target(frame, FACES)
+
+    assert result["tracking_ok"]
     assert result["mosaic_boxes"] == [OTHER]

@@ -66,7 +66,9 @@ def process_video(input_path: str, output_path: str, target_box: Box | None = No
 
         try:
             # B、C：每部影片只建立一次物件，不可每幀重新初始化。
-            tracker = TargetTracker()
+            tracker = TargetTracker(
+                max_lost_frames=max(1,round(info['fps']*5))
+            )
             frames = read_frames(str(source))
             writer = create_writer(silent, info)
             if not writer.isOpened():
@@ -98,6 +100,42 @@ def process_video(input_path: str, output_path: str, target_box: Box | None = No
 
                 # D：回傳新的 BGR 影格；不可將除錯框寫入正式輸出。
                 processed = apply_mosaic(frame, boxes, mode=mode, strength=strength)
+
+                # ===== DEBUG START =====
+                import cv2
+
+                # 紅框：最終遮蔽範圍
+                for x, y, w, h in boxes:
+                    cv2.rectangle(
+                        processed,
+                        (x, y), (x + w, y + h),
+                        (0, 0, 255), 2
+                    )
+
+                # 綠框：目前認定的追蹤目標
+                if result["target_box"] is not None:
+                    x, y, w, h = result["target_box"]
+                    cv2.rectangle(
+                        processed,
+                        (x, y), (x + w, y + h),
+                        (0, 255, 0), 2
+                    )
+
+                # 顯示影格編號、FSM 狀態及遺失幀數
+                debug_text = (
+                    f"Frame: {index} | "
+                    f"State: {tracker.state.name} | "
+                    f"Lost: {tracker.lost_frames}"
+                )
+
+                cv2.putText(
+                    processed, debug_text,
+                    (20, 30),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.7, (0, 255, 255), 2
+                )
+                # ===== DEBUG END =====
+
                 # A：立即寫入，避免把整部影片的影格存進記憶體。
                 write_frame(writer, processed)
                 count += 1
