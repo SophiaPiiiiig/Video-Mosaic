@@ -35,6 +35,28 @@ def get_preview(path, index, confidence):
         detector.detector.close()
     return frame, faces
 
+# 回傳有偵測到人臉的影格，可做為滑條選項
+def scan_face_frames(path, indices, confidence):
+    candidates = []
+    wanted = set(indices)
+    detector = FaceDetector(confidence=confidence)
+    frames = read_frames(path)
+
+    try:
+        for index, frame in enumerate(frames):
+            if index in wanted:
+                faces = detector.detect_faces(frame)
+
+                if faces:
+                    candidates.append(index)
+
+            if index >= indices[-1]:
+                break
+    finally:
+        frames.close()
+        detector.detector.close()
+
+    return candidates
 
 def draw_preview(frame, faces, selected):
     """只在副本畫框，原始影格不受影響。"""
@@ -50,7 +72,13 @@ def draw_preview(frame, faces, selected):
 # 1. 上傳：UploadedFile 是記憶體中的檔案物件，不是電腦路徑。
 uploaded = st.file_uploader('1. 上傳影片', type=['mp4', 'mov', 'avi'])
 if uploaded is None:
-    for key in ('video_id', 'video_info', 'preview_data', 'result_data'):
+    # 換影片時清除舊的掃描紀錄
+    for key in (
+    'video_info', 'preview_data', 'result_data',
+    'frame_index', 'target_choice', 'choice_context',
+    'face_scan', 'frame_index_time',
+    'frame_index_exact', 'frame_index_face'
+    ):
         st.session_state.pop(key, None)
     st.info('請先上傳影片，建議使用 15～60 秒的 MP4。')
     st.stop()
@@ -99,16 +127,88 @@ with TemporaryDirectory(prefix='video_mosaic_ui_') as temp:
 
     with right:
         st.subheader('2. 選擇起始影格與目標')
-        if total > 0:
-            index = int(st.number_input('影格編號（從 0 開始）', min_value=0,
-                                        max_value=int(total)-1, value=0, step=1, key='frame_index'))
+        if total > 1 and fps > 0:
+            selection_mode = st.radio(
+                '選幀模式',
+                ['時間軸', '精細選幀', '只看有人臉的影格'],
+                horizontal=True
+            )
+
+            last_frame = int(total) - 1
+            step = max(1, round(fps * 0.2))
+
+            options = list(range(0, int(total), step))
+
+            if options[-1] != last_frame:
+                options.append(last_frame)
+
+            # 選取連續的影格編號
+            if selection_mode == '精細選幀':
+                index = st.slider(
+                    '選擇影格',
+                    min_value=0,
+                    max_value=last_frame,
+                    step=1,
+                    key='frame_index_exact'
+                )
+
+            else:
+                slider_key = 'frame_index_time'
+
+                if selection_mode == '只看有人臉的影格':
+                    scan_key = (video_id, suffix, confidence, step)
+
+                    cached_scan = st.session_state.get('face_scan')
+
+                    if cached_scan is None or cached_scan[0] != scan_key:
+                        with st.spinner('正在搜尋有人臉的影格…'):
+                            candidates = scan_face_frames(
+                                source, options, confidence
+                            )
+
+                        st.session_state['face_scan'] = (
+                            scan_key, candidates
+                        )
+
+                    candidates = st.session_state['face_scan'][1]
+
+                    if candidates:
+                        options = candidates
+                        st.caption(f'找到 {len(candidates)} 個候選影格')
+                    else:
+                        st.warning('未找到有人臉的取樣影格，改用一般時間軸。')
+
+                    slider_key = 'frame_index_face'
+
+                if len(options) == 1:
+                    index = options[0]
+                else:
+                    # 從指定的影格清單中選取
+                    index = st.select_slider(
+                        '選擇影片時間',
+                        options=options,
+                        format_func=lambda i: f'{i / fps:.2f} 秒',
+                        key=slider_key
+                    )
+
+        elif total == 1:
+            index = 0
+
         else:
-            index = int(st.number_input('影格編號（從 0 開始）', min_value=0,
-                                        value=0, step=1, key='frame_index'))
+            index = int(st.number_input(
+                '影格編號',
+                min_value=0,
+                value=0,
+                step=1,
+                key='frame_index'
+            ))
+
         if fps > 0:
-            st.caption(f'約位於影片 {index / fps:.2f} 秒')
-        preview_key = (video_id, suffix, index, confidence)
-        cached = st.session_state.get('preview_data')
+            st.caption(f'第 {index} 幀｜{index / fps:.2f} 秒')
+
+        preview_key = (video_id, suffix, index, confidence) # 記錄目前影片、影格編號及信心門檻
+        cached = st.session_state.get('preview_data') # 取得上一次保存的人臉偵測及影格預覽結果
+
         # 只在影格或信心門檻改變時重新偵測，而非每次點按按鈕都偵測。
         if cached is None or cached[0] != preview_key:
             try:
