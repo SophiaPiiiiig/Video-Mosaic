@@ -22,7 +22,10 @@ except ImportError:
 def get_video_info(path: str) -> dict:
     if not os.path.exists(path):
         raise FileNotFoundError(f"找不到影片檔案：{path}")
-    cap = cv2.VideoCapture(path)
+    
+    cap = cv2.VideoCapture(path, cv2.CAP_FFMPEG)
+    cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1) # 自動找到適合的角度旋轉
+
     if not cap.isOpened():
         raise ValueError(f"無法開啟影片檔案：{path}")
     
@@ -40,7 +43,8 @@ def get_video_info(path: str) -> dict:
 def read_frames(path: str) -> Iterator[np.ndarray]:
     if not os.path.exists(path):
         raise FileNotFoundError(f"找不到影片檔案：{path}")
-    cap = cv2.VideoCapture(path)
+    cap = cv2.VideoCapture(path, cv2.CAP_FFMPEG)
+    cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)
     if not cap.isOpened():
         raise ValueError(f"無法開啟影片檔案：{path}")
     
