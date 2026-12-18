@@ -8,7 +8,7 @@ import cv2
 import streamlit as st
 from main import process_video
 from modules.video_io import get_video_info, read_frames
-from modules.face_detector_scrfd import EnhancedSCRFDFaceDetector as FaceDetector
+from modules.detector_factory import create_detector
 
 
 # Streamlit 每次操作元件都可能從頭執行 app.py。
@@ -19,7 +19,7 @@ st.caption('選擇保留的人臉，遮蔽影片中其他已偵測到的人臉�
 st.warning('人臉漏偵測或追蹤錯誤可能造成遮蔽失敗，輸出影片須人工檢查，不保證匿名化。')
 
 
-def get_preview(path, index, confidence):
+def get_preview(path, index, confidence, model_type="mediapipe"):
     """讀取指定影格並偵測人臉，使用原始尺寸座標。"""
     frames = read_frames(path)
     try:
@@ -28,7 +28,11 @@ def get_preview(path, index, confidence):
             raise ValueError('無法讀取指定影格。')
     finally:
         frames.close()
-    detector = FaceDetector(confidence=confidence)
+
+    detector = create_detector(
+        model_type=model_type,
+        confidence=confidence
+    )
     try:
         faces = detector.detect_faces(frame)
     finally:
@@ -36,10 +40,13 @@ def get_preview(path, index, confidence):
     return frame, faces
 
 # 回傳有偵測到人臉的影格，可做為滑條選項
-def scan_face_frames(path, indices, confidence):
+def scan_face_frames(path, indices, confidence, model_type="mediapipe"):
     candidates = []
     wanted = set(indices)
-    detector = FaceDetector(confidence=confidence)
+    detector = create_detector(
+        model_type=model_type,
+        confidence=confidence
+    )
     frames = read_frames(path)
 
     try:
@@ -115,9 +122,25 @@ with TemporaryDirectory(prefix='video_mosaic_ui_') as temp:
         st.caption('若瀏覽器無法播放 MOV / AVI，仍可嘗試下方影格預覽，或先轉成 MP4。')
         st.write(f"{info['width']} × {info['height']}｜{fps:.2f} FPS｜{total or '未知'} 幀")
 
+
     # 2. 設定 B、D；改變參數會重新執行本頁，但不會自動處理影片。
     with st.sidebar:
         st.header('處理設定')
+
+        model_type = st.selectbox(
+            "人臉偵測模型",
+            options=["mediapipe", "scrfd"],
+            format_func=lambda model: {
+                "mediapipe": "MediaPipe（快速模式）",
+                "scrfd": "SCRFD（高精度模式）"
+            }[model]
+        )
+    
+        if model_type == "mediapipe":
+            st.caption("適合一般影片，處理速度較快。")
+        else:
+            st.caption("適合低光源、遠距離及演唱會影片。")
+
         confidence = st.slider('人臉偵測信心門檻', 0.1, 0.9, 0.5, 0.05)
         mode = st.selectbox('遮蔽方式', ['pixel', 'blur', 'black'],
                             format_func=lambda m: {'pixel':'像素馬賽克', 'blur':'高斯模糊', 'black':'黑色遮蔽'}[m])
@@ -156,14 +179,14 @@ with TemporaryDirectory(prefix='video_mosaic_ui_') as temp:
                 slider_key = 'frame_index_time'
 
                 if selection_mode == '只看有人臉的影格':
-                    scan_key = (video_id, suffix, confidence, step)
+                    scan_key = (video_id, suffix, confidence, step, model_type)
 
                     cached_scan = st.session_state.get('face_scan')
 
                     if cached_scan is None or cached_scan[0] != scan_key:
                         with st.spinner('正在搜尋有人臉的影格…'):
                             candidates = scan_face_frames(
-                                source, options, confidence
+                                source, options, confidence, model_type
                             )
 
                         st.session_state['face_scan'] = (
@@ -206,14 +229,14 @@ with TemporaryDirectory(prefix='video_mosaic_ui_') as temp:
         if fps > 0:
             st.caption(f'第 {index} 幀｜{index / fps:.2f} 秒')
 
-        preview_key = (video_id, suffix, index, confidence) # 記錄目前影片、影格編號及信心門檻
+        preview_key = (video_id, suffix, index, confidence, model_type) # 記錄目前影片、影格編號及信心門檻
         cached = st.session_state.get('preview_data') # 取得上一次保存的人臉偵測及影格預覽結果
 
         # 只在影格或信心門檻改變時重新偵測，而非每次點按按鈕都偵測。
         if cached is None or cached[0] != preview_key:
             try:
                 with st.spinner('讀取影格與偵測人臉中…'):
-                    frame, faces = get_preview(source, index, confidence)
+                    frame, faces = get_preview(source, index, confidence, model_type)
                 st.session_state['preview_data'] = (preview_key, frame, faces)
             except Exception as exc:
                 st.error(f'影格預覽失敗：{exc}')
@@ -255,9 +278,14 @@ with TemporaryDirectory(prefix='video_mosaic_ui_') as temp:
                 status.info(f'已處理 {done} 幀，總影格數未知…')
 
         try:
-            process_video(source, output, target_box=target_box,
-                          mode=mode, strength=strength, progress=update_progress,
-                          start_frame=index, confidence=confidence)
+            process_video(source, output, 
+                          target_box=target_box,
+                          mode=mode, 
+                          strength=strength, 
+                          progress=update_progress,
+                          start_frame=index, 
+                          confidence=confidence,
+                          model_type=model_type)
             # 暫存資料夾會被刪除，因此先讀取成 bytes 並保存在 session_state。
             st.session_state['result_data'] = (settings, Path(output).read_bytes())
             bar.progress(100)
