@@ -2,7 +2,7 @@ from pathlib import Path
 import numpy as np
 import cv2
 
-from modules.face_detector import FaceDetector
+from modules.face_detector_mediapipe import FaceDetector
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 IMAGE_PATH = PROJECT_ROOT / "face_text" / "facetext.jpg"
