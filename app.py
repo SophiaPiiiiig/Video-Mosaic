@@ -8,7 +8,7 @@ import cv2
 import streamlit as st
 from main import process_video
 from modules.video_io import get_video_info, read_frames
-from modules.face_detector import FaceDetector
+from modules.face_detector_scrfd import EnhancedSCRFDFaceDetector as FaceDetector
 
 
 # Streamlit 每次操作元件都可能從頭執行 app.py。
@@ -32,7 +32,7 @@ def get_preview(path, index, confidence):
     try:
         faces = detector.detect_faces(frame)
     finally:
-        detector.detector.close()
+        detector.close()
     return frame, faces
 
 # 回傳有偵測到人臉的影格，可做為滑條選項
@@ -54,7 +54,7 @@ def scan_face_frames(path, indices, confidence):
                 break
     finally:
         frames.close()
-        detector.detector.close()
+        detector.close()
 
     return candidates
 
