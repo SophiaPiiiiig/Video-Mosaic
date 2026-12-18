@@ -20,7 +20,7 @@ def process_video(input_path: str, output_path: str, target_box: Box | None = No
     # 延後匯入：原本的 --mock 示範仍可在沒有影像套件時執行。
     from modules.video_io import (get_video_info, read_frames, create_writer,
                                   write_frame, close_writer, merge_audio)
-    from modules.face_detector import FaceDetector
+    from modules.face_detector_scrfd import EnhancedSCRFDFaceDetector as FaceDetector
     from modules.target_tracker import TargetTracker
     from modules.mosaic import apply_mosaic
 
@@ -156,7 +156,7 @@ def process_video(input_path: str, output_path: str, target_box: Box | None = No
                         if tracker is not None:
                             tracker.reset_tracker()
                     finally:
-                        detector.detector.close()
+                        detector.close()
 
         if count == 0:
             raise RuntimeError('影片沒有可讀取的影格。')
