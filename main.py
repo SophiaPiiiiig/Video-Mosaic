@@ -11,7 +11,9 @@ from modules.contracts import Box
 def process_video(input_path: str, output_path: str, target_box: Box | None = None,
                   mode: str = 'pixel', strength: int = 60,
                   progress: Callable[[int, int], None] | None = None,
-                  *, start_frame: int = 0, confidence: float = 0.5) -> str:
+                  *, start_frame: int = 0, confidence: float = 0.5,
+                  model_type: str = "mediapipe"
+                  ) -> str:
     """處理整部影片。start_frame 為指定目標的影格編號（從 0 開始）。
 
     指定影格之前，或未選擇目標時，遮蔽所有已偵測人臉。
@@ -20,7 +22,7 @@ def process_video(input_path: str, output_path: str, target_box: Box | None = No
     # 延後匯入：原本的 --mock 示範仍可在沒有影像套件時執行。
     from modules.video_io import (get_video_info, read_frames, create_writer,
                                   write_frame, close_writer, merge_audio)
-    from modules.face_detector_scrfd import EnhancedSCRFDFaceDetector as FaceDetector
+    from modules.detector_factory import create_detector
     from modules.target_tracker import TargetTracker
     from modules.mosaic import apply_mosaic
 
@@ -57,7 +59,10 @@ def process_video(input_path: str, output_path: str, target_box: Box | None = No
     with TemporaryDirectory(prefix='mosaic_', dir=str(output.parent)) as temp:
         silent = str(Path(temp) / 'silent.mp4')
         final = str(Path(temp) / 'final.mp4')
-        detector = FaceDetector(confidence=confidence)
+        # 可選擇不同人臉辨識模型
+        detector = create_detector(model_type=model_type,
+                                    confidence=confidence
+                                    )
         tracker = None
         frames = None
         writer = None
