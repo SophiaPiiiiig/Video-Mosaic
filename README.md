@@ -1,8 +1,122 @@
 # Video-Mosaic
 
+## 人臉偵測模型(12.19最新版)
+
+本專案提供兩種人臉偵測模式，可於網頁側邊欄自行切換。
+
+| 偵測模型 | 模式 | 適用情境 |
+| --- | --- | --- |
+| MediaPipe | 快速模式 | 一般影片、近距離人臉 |
+| SCRFD-10G | 高精度模式 | 演唱會、低光源、遠距離及小尺寸人臉 |
+
+SCRFD 模式額外加入以下影像處理技術：
+
+- Gamma Correction（亮度校正）
+- CLAHE（局部對比增強）
+- 分區人臉偵測
+- NMS（重複偵測框去除）
+
+影像前處理僅供人臉偵測使用，不會改變最終輸出影片的亮度與色彩。
+
+## SCRFD 模型下載與設定
+
+MediaPipe 模式不需要額外下載模型。
+
+若要使用 SCRFD 高精度模式，需自行下載 ONNX 模型權重。
+
+### 1. 下載模型
+
+從 InsightFace 官方 GitHub 下載 buffalo_l 模型套件：
+
+- [下載 buffalo_l.zip](https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip)
+- [InsightFace Model Zoo](https://github.com/deepinsight/insightface/tree/master/model_zoo)
+
+### 2. 解壓縮模型
+
+將下載的 `buffalo_l.zip` 解壓縮。
+
+本專案僅需要以下檔案：
+
+`det_10g.onnx`
+
+其餘 ONNX 模型不需要放入本專案。
+
+### 3. 放置模型
+
+在 Video-Mosaic 專案根目錄建立 `models` 資料夾，
+並將 `det_10g.onnx` 放入其中。
+
+專案目錄結構如下：
+
+```text
+Video-Mosaic/
+├── models/
+│   └── det_10g.onnx
+├── modules/
+├── tests/
+├── app.py
+├── main.py
+├── requirements.txt
+└── README.md
+```
+
+請確認模型的檔名與放置路徑正確：
+
+`models/det_10g.onnx`
+
+### 4. 安裝或更新依賴套件
+
+啟動原本的 Python 虛擬環境：
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+安裝最新版本專案所需的套件：
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+檢查套件相容性：
+
+```powershell
+python -m pip check
+```
+
+### 5. 確認 SCRFD 模型可以正常載入
+
+```powershell
+python -c "from modules.detector_factory import create_detector; d = create_detector('scrfd'); d.close(); print('SCRFD OK')"
+```
+
+若顯示 `SCRFD OK`，代表模型已成功初始化。
+
+### 6. 啟動網頁
+
+```powershell
+python -m streamlit run app.py
+```
+
+瀏覽器網址：
+
+http://localhost:8501
+
+於網頁側邊欄的「人臉偵測模型」選項中，
+選擇 SCRFD（高精度模式）即可使用。
+
+### 注意事項
+
+- SCRFD 模型權重未包含在本專案的 GitHub Repository 中。
+- 若未下載 SCRFD 模型，仍可使用 MediaPipe 模式。
+- SCRFD 加入影像前處理及分區偵測，因此處理時間可能較長。
+- 本專案於本地端執行，不會將影片上傳至雲端進行模型推論。
+- InsightFace 預訓練模型僅供非商業研究用途，本專案用於課程學習與研究展示。
+- 自動人臉偵測仍可能發生漏偵測或誤偵測，輸出影片須經人工確認。
+
 五人、兩週 Python 影片隱私保護專案。使用者手動指定要保留的人物區域，後續在連續鏡頭內追蹤；其他偵測到的人臉進行遮蔽。此版本為**開發框架**，不是完整影片處理系統。僅提供可執行的合成資料示範、UI 原型及部分介面測試。
 
-## 快速開始（Windows PowerShell）
+## 快速開始（Windows PowerShell）(V1)
 
 ```powershell
 python -m venv .venv
@@ -83,7 +197,7 @@ git merge main
 
 先支援 15–60 秒、720p、單一連續鏡頭、單一指定人物、離線處理。追蹤不是身分辨識，鏡頭切換、遮擋或偵測遺漏可能造成錯誤；輸出須人工確認，不能保證匿名化。測試素材需有授權。
 
-# Video-Mosaic
+# Video-Mosaic(V2)
 
 基於 Python、OpenCV、MediaPipe 與 Streamlit 的影片人臉追蹤及馬賽克處理系統。
 
